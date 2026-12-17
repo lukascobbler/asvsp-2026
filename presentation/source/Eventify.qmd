@@ -1,0 +1,244 @@
+---
+title: "Eventify<sup>™️</sup> - United States weather events analyisis and reporting"
+author: "Luka Bursać"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    transition: fade
+    scrollable: false
+    width: 1920
+    height: 1080
+    css: resources/styles.css
+    auto-stretch: false
+    embed-resources: true
+execute:
+  cache: true
+resources:
+  - resources/**
+  - resources/styles.css
+---
+
+# Project domain and motivation
+
+## Project domain
+
+- Severe weather events occur continuously across the United States, varying in type, intensity, duration and geographical impact.
+- Recording these events and their characteristics over time enables the analysis of weather patterns, geographical risks and the impact of severe conditions.
+
+## Project motivation
+
+- The Eventify<sup>™️</sup> project aims to provide a deeper understanding of historical and currently occurring weather events.
+- It provides advanced analytics using Big Data processing technologies.
+- Combining historical event records with real-time weather alerts enables the identification of recurring hazards, changing risk patterns and potentially vulnerable geographical areas.
+
+# Project stakeholders
+
+## The scenario
+
+- The weather department of the US government has hired the data architects of our company to provide a data solution that meets the different needs of its employees.
+- The department is represented by three people:
+	- **Michael Carter – Director of Weather Risk Management**
+	- **Sarah Mitchell – Chief Operating Officer (COO)**
+	- **James Wilson – Chief Technology Officer (CTO)**
+
+## The requirements {.smaller}
+
+{{< include ../resources/requirements_table.html >}}
+
+# Project Dataset
+
+## Dataset overview
+
+- **Batch dataset:** Historical severe weather event records published by the "National Centers for Environmental Information" (NCEI), a NOAA institution.
+- **Streaming dataset:** Active weather alerts published by the National Weather Service (NWS), part of NOAA.
+- **Geographical reference data:** State, county and forecast-zone identifiers are used to establish geographical relationships between the datasets.
+
+## Batch dataset
+
+| Table | Table description |
+|---|---|
+| `StormEvents_details` | Details of individual weather events, including event type, duration, magnitude, damage and casualties. Events can be grouped into broader episodes. |
+| `StormEvents_fatalities` | Individual fatality records associated with weather events, including location and fatality characteristics. |
+| `StormEvents_locations` | Additional geographical location records associated with individual events. |
+
+- The dataset contains historical records beginning in 1950, with the latest available reporting years depending on the published files.
+- [Dataset source](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/)
+
+## Event details
+
+- **General field description:**
+	- Event identification: `EVENT_ID`, `EPISODE_ID`, `EVENT_TYPE`.
+	- Temporal information: `BEGIN_DATE_TIME`, `END_DATE_TIME`, `CZ_TIMEZONE`.
+	- Geographical information: `STATE`, `STATE_FIPS`, `CZ_NAME`, `CZ_FIPS`, `CZ_TYPE`, `BEGIN_LAT`, `BEGIN_LON`, `END_LAT`, `END_LON`.
+	- Impact information: `INJURIES_DIRECT`, `DEATHS_DIRECT`, `DAMAGE_PROPERTY`, `DAMAGE_CROPS`.
+	- Event-specific characteristics: `TOR_F_SCALE`, `MAGNITUDE`, `MAGNITUDE_TYPE` and other fields.
+- **Role:** Main source of information about individual weather events and their impacts.
+- **Why it matters:** Enables historical analysis of event frequency, duration, severity, casualties, damage and geographical distribution.
+
+## Event fatalities
+
+- **General field description:**
+	- `EVENT_ID` — identifies the associated weather event.
+	- `FATALITY_TYPE` — describes the type of fatality.
+	- `FATALITY_DATE` — date of the fatality.
+	- Geographical information and other fatality-specific attributes.
+- **Role:** Provides individual fatality records associated with weather events.
+- **Why it matters:** Enables more detailed casualty analysis.
+
+## Event locations
+
+- **General field description:**
+	- `EVENT_ID` — identifies the associated event.
+	- `LOCATION_INDEX` — identifies a location record within an event.
+	- `LATITUDE`, `LONGITUDE` — geographical coordinates.
+	- Additional location information, where available.
+- **Role:** Provides multiple geographical location records for individual weather events.
+- **Why it matters:** Enables more detailed geographical analysis.
+
+# Real-time event streaming dataset
+
+## NOAA event API
+
+- **Role:** Provides currently active weather alerts issued by the National Weather Service.
+- The API is periodically queried to retrieve new alerts and alerts that are no longer active.
+- **General JSON structure:**
+	- `id`, `event`, `status`, `messageType`.
+	- `severity`, `urgency`, `certainty`.
+	- `effective`, `onset`, `expires`, `ends`.
+	- `areaDesc` — geographical area description.
+- [Dataset source API](https://api.weather.gov/alerts/active)
+- [Available alert event types](https://api.weather.gov/alerts/types)
+
+# Analytics questions
+
+## Batch dataset questions {.smaller}
+
+- **Low complexity**
+    1. Which event types have the highest injury and fatality rates?
+    2. Which event type is the most common?
+
+- **High complexity**
+    3. Which counties have experienced the largest increases in severe weather events over consecutive years? (_LAG over county, year + RANK_)
+    4. Which event types account for a larger share of total property damage than their share of total events, and how do they rank? (_SUM over event type + DENSE_RANK to rank them_)
+    5. Within each tornado intensity category, which states rank highest for damage and casualties, and how much does average damage grow from one intensity category to the next? (_RANK over tornado scale + LAG per state_)
+    6. Which states have experienced the greatest changes in their dominant weather hazards over consecutive six-month periods? (_ROW_NUMBER per state + LAG for change detection_)
+    7. For each state, which event types fall into the top quartile of crop-to-property damage ratio? (_NTILE over state, ordering by ratio which is derived_)
+    8. Which states have experienced the longest-lasting weather episodes? (_MIN/MAX over the episode, then ROW_NUMBER per state_)
+    9. How do weather-related damages vary by season and time of day? (_CUBE with GROUP BY, not a window function_)
+    10. Which counties experience the shortest intervals between consecutive occurrences of the same weather event type? _LAG/LEAD over county, event type ordered by begin time)_
+    11. Which states experience the most concentrated seasonal damage? (_SUM over state, share of the peak season, then DENSE_RANK_)
+
+## Stream dataset questions
+
+- **Stream analytics**
+
+  1. For each state and hazard type, how long do alerts stay active? (_Average alert active state: AVG, p90; Max alert active state: MAX_)
+
+     :::: {.content-hidden}
+     - Events: DELETED with superseded = false (end of the whole alert chain).
+     - Each alert's SAME codes reduced to one row per state.
+     - `groupBy(window(change_ts, "24 hours", "1 minute"), state_fips, event)` -> `AVG(active_minutes)`, `percentile_approx(active_minutes, 0.9)`, `MAX(active_minutes)`.
+     - Map: states coloured by average alert duration over the last 24 hours, with a hazard filter.
+     - Side panel: hazards ranked nationally by average and p90 duration.
+     ::::
+
+  2. Over the last 30 minutes, which hazards are spreading fastest? Measured by newly affected counties and average severity. (_only new events, each alert's SAME codes represent one row; approx_count_distinct per county, AVG severity, MAX severity_)
+
+     :::: {.content-hidden}
+     - Events: NEW with initial_load = false and message_type != Cancel.
+     - Each alert's SAME codes represent one row per county.
+     - `groupBy(window(sent, "30 minutes", "1 minute"), event)` -> `approx_count_distinct(county)`, `AVG(severity_rank)`, `MAX(severity_rank)`.
+     - Second aggregation over the same rows for the map: `groupBy(window(sent, "30 minutes", "1 minute"), state_fips, county_fips)` -> `MAX(severity_rank)`, `count(*)`.
+     - Map: counties newly placed under alert in the last 30 minutes, coloured by highest severity.
+     - Side panel: hazards ranked by newly affected counties, with average and maximum severity.
+     ::::
+
+- **Stream-table joins (Introduce new aggregation tables that are adjacent to the regular analytics tables)**
+
+  :::: {.content-hidden}
+  How the batch layer complements the stream layer:
+
+  - Batch layer (Spark, periodic): Raw Storm Events (HDFS, 1950-today) -> Silver (cleaned, typed, UTC, damage parsed) -> Gold (small aggregate tables in Iceberg).
+  - Streaming layer (Spark Structured Streaming, 1-minute trigger): NWS API (poll every 1 min) -> intermediate processor -> Kafka topic (`alert changes`: NEW/DELETED) -> parse JSON, per-question filters, stream-static join per micro-batch -> sliding-window aggregation (1-minute slide, update mode) -> map results table (keyed by state/county + window end), refreshing every 1 min.
+  - Refreshing gold small aggregate tables: `foreachBatch` + re-read the gold table when its Iceberg snapshot ID changes; otherwise use a cached copy.
+  - For batch gold tables: use only data from 1996 onward because only later years record all event types.
+  - Events used by all three joins: NEW with initial_load = false and message_type = Alert (genuinely new issuances only).
+  ::::
+
+  3. Which states have received more alerts in the last 24 hours than they historically record on a typical day in this month?
+
+     :::: {.content-hidden}
+     Batch gold table `gold_state_month_baseline`:
+
+     - Columns: `state_fips`, `month`, `avg_daily_events`.
+     - Formula: `avg_daily_events` = events per state and month / days, averaged over the years from 1996.
+
+     Streaming side:
+
+     - Explode new alerts to states, using the SAME codes.
+     - Join on `(state_fips, month(sent))`.
+     - `groupBy(window(sent, "24 hours", "1 minute"), state_fips)` -> `count(*)`, `first(avg_daily_events)`.
+     - In a projection, `activity_ratio` = `count` / `avg_daily_events`.
+     - Why 24 hours: the baseline is a daily average, so the look-back must be one day for the ratio to compare like with like.
+     - Note: during the first 24 hours after the stream starts, the window is not yet full and ratios are understated.
+     - Map: states coloured by activity ratio (1 = normal for the season, 3 = three times the usual level), updated every minute.
+     - Side panel: states ranked by activity ratio.
+     ::::
+
+  4. Which counties under severe alerts issued in the last 6 hours have historically suffered the most harm per weather event?
+     
+     :::: {.content-hidden}
+     Batch gold table `gold_county_impact`:
+
+     - `state_fips`, `county_fips`: Grain.
+     - `avg_casualties_per_event`: `(deaths + injuries)` / events.
+     - `avg_damage_per_event`: Property and crop damage parsed, per event.
+     - `impact_tier`: `NTILE(4)` nationally; 4 means hardest hit.
+
+     Streaming side:
+
+     - Keep new alerts with severity of Severe or Extreme (`severity_rank >= 3`), and explode them to counties.
+     - Join on `(state_fips, county_fips)`.
+     - `groupBy(window(sent, "6 hours", "1 minute"), state_fips, county_fips)` -> `count(*)`, `first(avg_casualties_per_event)`, `first(avg_damage_per_event)`, `first(impact_tier)`.
+     - Why 6 hours: approximates "currently under a severe alert", since the processor counts issuances rather than tracking whether alerts are still active. Can be tuned to the p90 alert duration from stream question 1.
+     - Map: counties with severe alerts in the last 6 hours, coloured by historical impact tier (tier 4 highlighted); all other counties grey.
+     - Side panel: tier-4 counties ranked by historical casualties per event.
+     ::::
+
+  5. How long does severe weather usually last in states that are receiving new alerts?
+
+	 :::: {.content-hidden}
+	 Batch gold table `gold_state_month_episode_duration`:
+
+	 - Columns: `state_fips`, `month`, `avg_episode_hours`, `p90_episode_hours`.
+	 - Episode duration per (`EPISODE_ID`, `state_fips`) = `MAX(END_DATE_TIME)` - `MIN(BEGIN_DATE_TIME)`, in UTC, from 1996 onward.
+	 - `month` is taken from the episode start; `AVG` and `percentile_approx(0.9)` per state and month.
+
+	 Streaming side:
+
+	 - Events: NEW with `initial_load = false` and `message_type = Alert`.
+	 - Explode new alerts to states, using the `SAME` codes.
+	 - Join on `(state_fips, month(sent))`.
+	 - `groupBy(window(sent, "6 hours", "1 minute"), state_fips)` -> `count(*)`, `first(avg_episode_hours)`, `first(p90_episode_hours)`.
+	 - Map: states with new alerts in the last 6 hours, coloured by historical average episode duration for the current month.
+	 - Side panel: states ranked by historical p90 episode duration.
+	 ::::
+
+:::: {.content-hidden}
+Real-time map context:
+
+- The intermediate processor polls the NWS API once per minute and emits only NEW and DELETED alert changes to Kafka (`status = Actual` only).
+- Every streaming query runs with a 1-minute trigger, so the map refreshes once per minute.
+- All windows slide by 1 minute. The window length is the look-back period shown on the map ("last 24 hours", "last 6 hours", "last 30 minutes").
+- Output mode: update. In-progress windows reach the map immediately (append mode would wait until a window closes, e.g. 24 hours for J1).
+- Watermark: 10 minutes on the event-time column. It only limits how late an alert can arrive and still be counted; it does not delay the map.
+- Event time for windows: `sent` (issue time). `onset` can be hours in the future for watches.
+- Map selection rule: for each state/county, the map shows the window whose end is the next full minute after now, i.e. the window covering the last N hours/minutes up to now.
+- Map layers: state choropleth (S1, J1, J3), county choropleth (S2, J2). Hazard-level rankings are shown in a side panel.
+- Memory depends on the number of open `(window, state/county)` groups, not on the number of alerts: e.g. 24 h / 1 min = 1,440 open windows x ~50 states.
+::::
+
+{{< include ./ADS_results.qmd >}}
+
+{{< include ./system_architecture.qmd >}}

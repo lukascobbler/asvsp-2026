@@ -440,13 +440,13 @@ sketch
 
 # End of https://www.toptal.com/developers/gitignore/api/angular,react,python,node,intellij+all
 
-**/batch-dataset/**
-!**/batch-dataset/.keep
 **/master-dataset/**
 !**/master-dataset/.keep
 *_files/
 .DS_Store
 .obsidian/
 **/Eventify.html
-**/Eventify.pdf
-presentation/**/.svg
+**/pdf/**
+!**/pdf/.keep
+**/html/**
+!**/html/.keep

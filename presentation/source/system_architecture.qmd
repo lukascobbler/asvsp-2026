@@ -1,0 +1,145 @@
+---
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    transition: fade
+    scrollable: false
+    width: 1920
+    height: 1080
+    css: ../resources/styles.css
+    auto-stretch: false
+    embed-resources: true
+execute:
+  cache: true
+---
+
+# Proposed system architecture
+
+## High level architecture overview
+
+::: {.img-hotspot-container}
+::: {.img-hotspot-wrapper}
+![](../resources/pictures/general_architecture.jpeg)
+
+<a class="img-hotspot" href="#batch-storage" style="top: 7.9%; left: 19.9%; width: 25.2%; height: 46.6%;"></a>
+
+<a class="img-hotspot" href="#ha-hdfs" style="top: 55.9%; left: 28.5%; width: 13.3%; height: 18.5%;"></a>
+
+<a class="img-hotspot" href="#data-consumers" style="top: 1.5%; left: 48.3%; width: 51.7%; height: 34.7%;"></a>
+
+<a class="img-hotspot" href="#streaming" style="top: 41%; left: 48.3%; width: 51.7%; height: 34.9%;"></a>
+:::
+:::
+
+## High level architecture overview
+
+- The high level architecture overview encompasses all components that the system will need in order to provide the desired result.
+- Docker for containerization and Docker Compose for orchestration; Kubernetes is recommended for production.
+- For the detailed description of each part, continue to the next slides, or click on that specific part in the picture.
+
+## Batch processing storage layer {#batch-storage}
+
+::: {.img-hotspot-container}
+::: {.img-hotspot-wrapper}
+![](../resources/pictures/batch_lakehouse.jpeg)
+:::
+:::
+
+## Batch processing storage layer {.smaller}
+
+- The batch historical data comes from the NOAA historical data folder.
+- The medallion architecture was chosen for the processing and storing of historical data because of its flexible separation logic that clearly marks the boundary between processed and unprocessed data.
+- Landing, bronze, silver and gold layers represent the same data, but with different transformations and cleanups applied to it:
+    - The landing layer doesn't transform the data, it just serves as a place for storing all data that was generated. The landing layer is useful in case there is a need for reconstruction of upper layers or in the case that a different dataset usage is found.
+    - The bronze layer starts to structure data in tables and adds some metadata, but it fundamentally still represents an unclean version of the data.
+    - The silver layer's purpose is to apply all cleanup transformations, remove unnecessary columns and enrich the dataset with new columns that will be useful in analytics later.
+    - The gold layer contains the same data as the silver layer, but shaped in the specific formation of a star schema. The star schema formation allows explorative data analytics and fast ad-hoc querying. The gold layer also contains aggregate tables that are useful in enriching the streaming dataset with historical data.
+    - All four data layers store the geographical reference dataset (mapping of counties and states to their codenames) next to the historical dataset.
+
+## Batch processing storage layer {.smaller}
+
+- Apache Spark, as a modern dataflow engine that is well-supported and feature-rich, is used for historical dataset processing.
+- Apache Airflow and its DAGs are used for creating tasks that build and rebuild all data layers.
+- All layers except the landing layer are formatted in a data lakehouse which is a modern alternative to a data lake + data warehouse combination that is scalable, open-source and well-supported by Apache Spark.
+- The Hive Metastore is used for storing metadata by the lakehouse, that Spark and Trino read from.
+- Structural choices:
+    - Bronze tables should be partitioned by the `_data_year` column. Silver and gold layers are partitioned by years. The gold layer fact table is sorted by state.
+    - When an update comes for some year, the silver layer rewrites only that year. Selecting the latest update is done via the `_file_created` column.
+    
+    >   - Apache Airflow and Apache Hive Metastore are not implied by any questions directly, but are fundamental tools in this domain.
+        - Apache Spark is implied by questions: [#8](#question-8-9).
+        - The medallion architecture is implied by questions: [#3](#question-3-4), [#5](#question-5), [#7](#question-7), [#10](#question-10-11), [#25](#question-24-25-26).
+        - Apache Iceberg (an open source lakehouse) is implied by questions: [#4](#question-3-4), [#8](#question-8-9), [#25](#question-24-25-26) (Iceberg allows easy rebuilding of changed data only).
+
+## Highly available HDFS {#ha-hdfs}
+
+::: {.img-hotspot-container}
+::: {.img-hotspot-wrapper}
+![](../resources/pictures/ha_hdfs.jpeg)
+:::
+:::
+
+## Highly available HDFS {.smaller}
+
+- The HDFS system was chosen because it is one of the best on-prem fault-tolerant solutions for storing data.
+- Highly available HDFS structural description:
+    - Each NameNode's failover controller competes for a lock in ZooKeeper (which makes that NameNode a leader). Three Zookeeper nodes work using consensus to prevent SPOF situations.
+    - The JournalNodes implement a way to persist journal state over multiple nodes, thus preventing a SPOF.
+    - The data nodes hold the actual HDFS replicated blocks. They are useless without the metadata-storing namenodes. With 4 DataNodes and a replication factor of 3, one DataNode failure is tolerated with full replication restored automatically, and two failures without losing data.
+    - HDFS clients try both namenodes, and only the active will respond properly.
+
+    >   - HDFS is implied by questions: [#1](#question-1-2), [#13](#question-12-13), [#24](#question-24-25-26).
+        - High availability HDFS is implied by questions: [#9](#question-8-9), [#11](#question-10-11), [#14](#question-14-15) (because HA HDFS is needed for streaming checkpoints), [#25](#question-24-25-26).
+
+## Streaming dataflow {#streaming}
+
+::: {.img-hotspot-container}
+::: {.img-hotspot-wrapper}
+![](../resources/pictures/ha_kafka.jpeg)
+:::
+:::
+
+## Streaming dataflow {.smaller}
+
+- The streaming dataset comes from the NWS active alerts API.
+- The NWS API is not designed as a push API, so a polling program is used, that polls roughly every minute.
+- Instead of publishing only changes of the state, the NWS API publishes all events that are currently active. This is not appropriate for analytics requested by our stakeholders.
+- To achieve an adequate analytics mechanism, an intermediate step derives NEW and DELETED events from the snapshots.
+- This streaming dataflow is by its nature asynchronous, so an asynchronous analytics-supported message broker is used: Kafka. Kafka was chosen because it is a highly available message broker with a streaming data log.
+- The filtering of new and deleted events, as well as the actual stream analytics logic was chosen to be done using Spark Structured Streaming since it is an industry standard and integrates well with the already existing Spark that is used for batch processing.
+- Enrichment of stream data with historical data is done using the aforementioned gold layer aggregate tables.
+- The streaming results are stored in PostgreSQL Citus for later reading.
+- If there is ever a need to store raw events, they will be stored in the lakehouse.
+
+## Streaming dataflow {.smaller}
+
+- Structural choices:
+    - Kafka topics are separated as `nws.raw` (for all currently active events polled) and as `nws.events` (which publishes only event changes).
+    - Timestamps will be pulled from the polling program: if the NWS API or the polling program goes down, no new poll timestamps arrive, so Spark's clock stops advancing. No alert is wrongly marked as DELETED. With wall-clock time, every alert would be "deleted" during an outage. 
+    - The polling program removes some unnecessary fields.
+    - The polling program will send each event as a separate message to the `nws.raw` Kafka topic.
+    - None of the Kafka topics are partitioned because the initial data flow doesn't require much writes, but replication is done with the replication factor of 3. All Kafka nodes are both controllers and brokers.
+    - Kafka stores its checkpoints on the highly available HDFS, thus making it redundant.
+    - Spark is accessed through `spark-connect`, a modern middleware layer that abstracts Spark cluster internals.
+
+    >   - Kafka as a log-based partitioned message broker is implied by these questions: [#6](#question-6).
+        - Kafka replication is implied by these questions: [#9](#question-8-9), [#11](#question-10-11), [#14](#question-14-15).
+        - Spark Structured Streaming as a stream-analytics processor is implied by these questions: [#6](#question-6), [#7](#question-7), [#20](#question-19-20).
+        - The polling program is implied by these questions: [#19](#question-19-20), [#20](#question-19-20).
+
+## Data consumers {.smaller #data-consumers}
+
+- COO's department consists of mostly non-technical people, who need to interact with the system using a GUI, and need predefined historical questions as well.
+- The GUI will be realised through a React web application and will consist of a US map.
+- The GUI map will be accompanied by different visualization tools that answer real-time analytics questions.
+- Director's department consists of technical people who need to interact with the system using a query tool.
+- The batch dataset's predefined questions will be answered through different visualization tools (that may or may not interact with the GUI map), using Trino.
+- The batch dataset's star schema will be queried by technical people using Trino.
+- Between the React web application and the questions' answers is a FastAPI backend application that talks with Trino and Citus.
+- FastAPI caches the predefined results, which change only when the gold layer is rebuilt.
+
+    > - Trino as a gold layer query engine is implied by these questions: [#3](#question-3-4), [#7](#question-7), [#8](#question-8-9), [#16](#question-16-17-18) (not a direct implication, but the question is self-explanatory), [#26](#question-24-25-26) (Trino is used even for predefined batch questions when they aren't cached).
+      - The GUI map is implied by these questions: [#3](#question-3-4), [#7](#question-7), [#8](#question-8-9), [#16](#question-16-17-18).
+      - Citus is implied by these questions: [#5](#question-5)
+      - The FastAPI backend is chosen so that the React web application doesn't need to talk directly with Trino and Citus as well because [#24](#question-24-25-26).

@@ -1,0 +1,237 @@
+---
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    transition: fade
+    scrollable: false
+    width: 1920
+    height: 1080
+    css: ../resources/styles.css
+    auto-stretch: false
+    embed-resources: true
+execute:
+  cache: true
+---
+
+# Architectural Design Session
+
+## Set-up
+
+- The ADS is set up so that an LLM will simulate the stakeholders and their requirements.
+- The main questions are from the "Deciphering Data Architectures" book by James Serra.
+- The implications and follow up questions are written by me.
+
+## ADS {.smaller #question-1-2}
+
+- **1. Is your business using the cloud?**
+  - **James Wilson (CTO):** Not for department data. Everything runs in our own government data centres.
+  - **Michael Carter (Director):** And it should stay that way. Our risk assessments built on top of the storm records are sensitive government information. I don't want them on someone else's infrastructure.
+  - **Sarah Mitchell (COO):** I don't mind where it runs, as long as the dashboard stays up during severe weather. That's when we need it most.
+  
+  > ***Implication:*** On-premises solution with manually defined containerized Big Data processing tools. Nothing is managed, so defining every tool is necessary.
+
+- **2. Is the data architecture you're considering a new solution or a migration?**
+  - **James Wilson (CTO):** A new solution. We don't have a central analytics platform today.
+  - **Michael Carter (Director):** My analysts download the NOAA storm files by hand and work in spreadsheets and one-off scripts. Nothing from that needs to be kept, only the knowledge of how they use the data.
+  - **Sarah Mitchell (COO):** For live alerts, my team checks the NWS website manually. There's nothing to migrate there either.
+
+  > ***Implication:*** Data and pipelines do not need to be migrated from an already existing platform. Generally easier.
+
+## ADS {.smaller #question-3-4}
+
+- **3. What are the skill sets of the engineers?**
+  - **James Wilson (CTO):** Our IT department knows SQL and Python well, and our operations team runs Linux servers in our data centres. We have little experience with large-scale distributed data processing, so we'll need training and good documentation.
+  - **Michael Carter (Director):** My analysts are strong in SQL and spreadsheets, and a few write Python. They'll write their own queries against the historical data.
+  - **Sarah Mitchell (COO):** My operations staff aren't technical at all. They need a map they can read without any training.
+  
+  > ***Implication:*** The COO's people need a map-like dashboard, since they aren't technical. The Director's people need an analytics layer for ad hoc-queries, but the IT department generally isn't versed in Big Data processing tools, so that layer needs to be a SQL-like gold layer. A medallion architecture is a good fit. Trino will be used for ad-hoc queries.
+
+- **4. Will you use nonrelational data?**
+  - **James Wilson (CTO):** Yes. The live NWS alerts arrive as nested JSON, not as tables. Everything we store should still end up in a consistent, structured form.
+  - **Michael Carter (Director):** The historical files are tabular, but they contain long free-text narratives describing each event. My analysts don't need those free-text columns for the analysis, so they can be left out.
+- ***Follow-up: Can you describe the historical file structure?***
+  - **Michael Carter (Director):** NOAA publishes three sets of compressed CSV files (Details, Fatalities, Locations), one file per year for each set.
+  
+  > ***Implication:*** There is nonrelational data, so a data lake is needed, either as a pure data lake or a data lakehouse. The follow-up reinforces the need for a medallion architecture, since the ingested data is not clean by default.
+
+## ADS {.smaller #question-5}
+
+- **5. How much data do you need to store?**
+  - **Michael Carter (Director):** All storm history from 1950, kept indefinitely. A few gigabytes, growing by one year of files annually.
+  - **Sarah Mitchell (COO):** Live alerts for at least the last few days. Longer is useful for reviewing major events.
+
+  > ***Implication:*** The data set isn't very large, but it grows, so Big Data tools are needed.
+
+- ***Follow-up: Do you need to store processed live data?***
+  - **Sarah Mitchell (COO):** Yes. After a major outbreak, we review how the situation developed hour by hour, so the dashboard results should be kept, not overwritten.
+  - **Michael Carter (Director):** Keep the processed alerts. Over time, I'd like to compare past alerts with the events NOAA later records.
+
+  > ***Implication:*** Use a database that retains live data, for example PostgreSQL + Citus. Note: the Citus extension may not be needed because the streaming analytics dataset may not grow at such a rapid rate.
+
+- ***Follow-up: How should the data be partitioned so that it can be queried efficiently?***
+  - **James Wilson (CTO):** That's your design decision. Base it on how people look at the data.
+  - **Michael Carter (Director):** My analysts almost always filter by time period first (years, months, seasons) and then by state. Questions about a single county are less common.
+  - **Sarah Mitchell (COO):** My team only looks at the last few hours or days, across the whole country. Older live data is opened rarely, only for reviews.
+
+  > ***Implication:*** The gold layer's fact table should be partitioned by year first, then sorted by state.
+
+## ADS {.smaller #question-6}
+
+- **6. Will you have streaming data?**
+  - **Sarah Mitchell (COO):** Yes. The live NWS alerts, updated every minute. My team needs the map to reflect new alerts within a minute or two.
+  - **Michael Carter (Director):** And those live alerts should be compared against the history as they come in. That's the whole point for me.
+
+  > ***Implication:*** A live ingestion layer and a stream processing layer are needed. Kafka and Spark Structured Streaming can be used.
+
+## ADS {.smaller #question-7}
+  
+- **7. Will you use dashboards and/or ad-hoc queries?**
+  - **Sarah Mitchell (COO):** Dashboards. A live US map of states and counties for my operations staff, plus periodic summary reports.
+  - **Michael Carter (Director):** Ad hoc queries. My analysts and the IT department will write their own SQL against the historical data. They don't need a drag-and-drop reporting tool.
+
+  > ***Implication:*** Both a star schema gold layer and dashboards are needed. Dashboards imply low latency, so suitable window and slide lengths will need to be defined.
+
+- ***Follow-up: Will your dashboards compare live data to the historical dataset?***
+  - **Sarah Mitchell (COO):** Yes, that's what makes it useful.
+  - **Michael Carter (Director):** The history doesn't change minute to minute, so it can be summarised in advance and refreshed when new NOAA files arrive. Only the live side needs to update every minute.
+
+  > ***Implication:*** The star schema gold layer serves ad hoc queries, while separate precomputed aggregate tables serve the stream-table joins.
+
+## ADS {.smaller #question-8-9}
+
+- **8. Will you use batch and/or interactive queries?**
+  - **Michael Carter (Director):** Both. The heavy historical analyses can run on a schedule, overnight is fine. My analysts' own queries should come back in seconds, or a minute at most.
+  - **Sarah Mitchell (COO):** For my team it's all interactive. Clicking a state or county on the map should respond immediately.
+
+  > ***Implication:*** Heavy scheduled historical analyses require a batch processing tool: Spark. The analysts' queries need to be fast, which is one more justification for the medallion architecture's star schema gold layer and the ad-hoc query engine.
+
+- ***Follow-up: Are you oriented toward newer technologies with more features, or older technologies?***
+  - **James Wilson (CTO):** Modern, but proven. I want current, well-established technologies that the industry is moving toward, not legacy systems we'll have to replace in five years.
+
+  > ***Implication:*** The data lake requirement, the star schema gold layer requirement and the modern technology requirement together fit a data lakehouse. Use Apache Iceberg.
+
+- **9. How fast do the reports need to run? Are there service level agreements (SLAs) in place with specific requirements?**
+  - **Sarah Mitchell (COO):** No formal SLAs yet.
+  - **James Wilson (CTO):** If something fails, the live dashboard should recover within minutes, not hours.
+
+  > ***Implication:*** Potential horizontal scalability, horizontal replication for fault tolerance and a generally highly available system. This may mean duplicating resources and tools.
+
+## ADS {.smaller #question-10-11}
+
+- **10. Will you use this data in predictive analytics or machine learning?**
+  - **Michael Carter (Director):** Not in this phase. Later we'd like to estimate likely damage from incoming alerts, so the historical data should stay clean and complete.
+  - **James Wilson (CTO):** It's not a requirement now, but the design shouldn't rule it out.
+
+  > ***Implication:*** The cleaned silver layer of the medallion architecture allows this, so it is one more justification for it.
+
+- **11. What are your high-availability and/or disaster recovery requirements (such as recovery time objectives and recovery point objectives)?**
+  - **Sarah Mitchell (COO):** The live dashboard must stay up even if a server fails. If it does go down, it should be back within about 15 minutes, and we can't lose more than a few minutes of alerts.
+  - **Michael Carter (Director):** The historical side is less urgent. A day of downtime is acceptable, and NOAA's files can be downloaded again. Our own processed results shouldn't be lost, though.
+  - **James Wilson (CTO):** We have a second data centre. Critical data should be copied there, so a site-wide failure doesn't take everything out.
+
+  > ***Implication:*** Kafka partition replication should be used, with multiple Kafka brokers. The Director and the CTO require data duplication, which, combined with the on-premises requirement, implies a highly available HDFS implementation.
+
+## ADS {.smaller #question-12-13}
+  
+- **12. Do you need to master the data?**
+  - **Michael Carter (Director):** Yes, for reference data. States, counties and forecast zones must be defined one way, so historical events and live alerts point to the same place. The same goes for event types and how we rank severity.
+  - **James Wilson (CTO):** Keep one maintained version of that reference data that every part of the solution uses, and track it when county boundaries or codes change.
+
+  > ***Implication:*** Master data needs to be maintained, but it changes very infrequently, so updates are not urgent.
+
+- **13. Are there any security limitations with storing the data in the cloud (for example, defined in your customer contracts)?**
+  - **James Wilson (CTO):** Yes. Department policy keeps our analytical data on government infrastructure, and any cloud provider would need federal security authorization first. For this project, assume no cloud.
+  - **Michael Carter (Director):** Our vulnerability assessments are used for emergency planning. They must not leave our systems.
+
+  > ***Implication:*** An on-premises system.
+  
+## ADS {.smaller #question-14-15}
+
+- **14. Does this solution require 24/7 client access?**
+  - **Sarah Mitchell (COO):** Yes, for the live dashboard. Severe weather doesn't keep office hours, and my duty staff work in shifts around the clock.
+  - **Michael Carter (Director):** My analysts work office hours. The historical side can have planned maintenance at night or on weekends.
+
+  > ***Implication:*** Kafka definitely needs to be replicated. The streaming parts of the system need to be highly available as well. HDFS is already highly available for storing data.
+
+- **15. How many concurrent users will be accessing the solution at peak times? And how many on average?**
+  - **Sarah Mitchell (COO):** Usually 20 to 30 people have the dashboard open. During a major severe weather outbreak, regional offices and leadership join in, and that can reach around 200.
+  - **Michael Carter (Director):** About 10 analysts and IT staff on the historical data on a normal day, and up to 25 during annual reporting.
+
+  > ***Implication:*** Replication should focus on fault tolerance, not scalability. Elastic scaling is not needed, only a fixed replication target for fault tolerance.
+
+## ADS {.smaller #question-16-17-18}
+
+- **16. What is the skill level of the end users?**
+  - **Sarah Mitchell (COO):** My operations staff and leadership aren't technical. They read maps and simple indicators, nothing more.
+  - **Michael Carter (Director):** My analysts and the IT department are technical. They're comfortable with SQL and some Python.
+
+  > ***Implication:*** No new implications because everything is covered by earlier questions.
+
+- **17. What is your budget?**
+  - **James Wilson (CTO):** About \$1.5 million for this fiscal year, covering hardware, implementation and staff training. After that, ongoing costs have to fit our regular operations budget. We'd prefer open-source software over expensive per-user licences.
+  - **Sarah Mitchell (COO):** And please show us which parts deliver value first. Funding for later phases depends on it.
+
+  > ***Implication:*** The budget is large, so the data architects can be paid well and deliver the solution as soon as possible, with all fault-tolerance replication included. The first parts to deliver value will be the historical processing and the map-like dashboards. Fault tolerance does not deliver value directly, but it keeps the system running at a low maintenance cost because it is designed in from the start.
+
+- **18. What is your planned timeline?**
+  - **Sarah Mitchell (COO):** The live dashboard has to be ready before the spring tornado season, so by April 2027.
+  - **Michael Carter (Director):** The full historical analytics can follow by the end of the fiscal year, in September 2027.
+  - **James Wilson (CTO):** So: phase one for live alerts, phase two for the complete historical layer.
+
+  > ***Implication:*** The solution is not in a hurry, so the developers can be paid well.
+
+## ADS {.smaller #question-19-20}
+
+- **19. Is the source data in the cloud and/or on-prem?**
+  - **James Wilson (CTO):** Both sources are external public NOAA services on the internet: the NCEI file server for the historical files and the NWS API for live alerts. We'll pull from them through our approved outbound gateway. Nothing flows the other way.
+  - **Michael Carter (Director):** We hold none of the source data internally today, apart from my analysts' local copies.
+
+  > ***Implication:*** Since both sources are external and on the internet, the pipeline will be relatively straightforward.
+
+- **20. How much data needs to be imported into the solution every day?**
+  - **James Wilson (CTO):** From the historical side, almost nothing daily. NOAA updates its files about once a month. From the live side, we poll every minute. Each response lists all active alerts and can be several megabytes, which comes to a few gigabytes a day if we keep every full response. If we keep only the changes, it's much less. You tell us which is the better trade-off.
+  - **Sarah Mitchell (COO):** Expect much more during outbreak season than on a quiet winter day.
+
+  > ***Implication:*** Only changes will be kept from each poll. This requires an intermediate stream processing layer.
+
+## ADS {.smaller}
+  
+- **21. What are your current pain points or obstacles with regard to performance? Scale? Storage? Concurrency? Query times?**
+  - **Michael Carter (Director):** Spreadsheets can't handle 70 years of data. My analysts split it by year or state, and the results don't match. Queries across all history take hours or crash their laptops.
+  - **Sarah Mitchell (COO):** There's no shared view. Each person checks the NWS website separately, and nobody sees the same picture at the same time.
+  - **James Wilson (CTO):** Copies of the data are scattered across personal machines. There's no single version and no backup.
+
+  > ***Implication:*** The main pain point is the lack of a single source of truth for all data. This is the main focus of the project.
+
+- **22. Do you want to use third-party and/or open-source tools?**
+  - **James Wilson (CTO):** Open source is preferred, as long as it's widely adopted, actively maintained and runs on premises. We should be able to buy commercial support if needed. Any tool has to pass our security review, and we want to avoid lock-in to a single vendor.
+  - **Sarah Mitchell (COO):** I don't mind which tools you use, as long as my team only ever sees the map.
+
+  > ***Implication:*** Open-source tools (Kafka, Spark) should be enough, and this confirms that they are allowed.
+
+- **23. Are you OK with using products that are in public or private preview?**
+  - **James Wilson (CTO):** No. Only stable, generally available releases in production. Preview features can be tested in a separate environment, but nothing critical can depend on them.
+
+  > ***Implication:*** None.
+
+## ADS {.smaller #question-24-25-26}
+  
+- **24. What are your security requirements? Do you need data sovereignty?**
+  - **James Wilson (CTO):** Yes, data sovereignty. All data stays in our US government data centres.
+  - **Michael Carter (Director):** My analysts get full access to the historical data. Operations staff see only the dashboard.
+  - **Sarah Mitchell (COO):** That's fine for my team. They don't need anything more.
+
+  > ***Implication:*** An on-premises system with clean separations through a backend application.
+
+- **25. Is data movement a challenge?**
+  - **James Wilson (CTO):** Volume isn't the problem. Reliability is. The NWS API sometimes slows down or goes offline, and we can't miss alerts when it does. Copying critical data to our second data centre also needs to happen continuously.
+  - **Michael Carter (Director):** When NOAA republishes a corrected year, we need to reload it cleanly, without duplicates.
+
+  > ***Implication:*** NWS API outages can't be solved by this project. Copying critical data is handled by a highly available HDFS implementation and replicated instances of the major tools. When NOAA republishes a year, a clean reload is straightforward thanks to the medallion architecture and merging of new data.
+
+- **26. How much self-service BI would you like?**
+  - **Michael Carter (Director):** None, really. My analysts and IT staff write their own SQL. They don't need a drag-and-drop tool.
+  - **Sarah Mitchell (COO):** My team shouldn't be building reports either. They need a fixed, simple map and a few standard reports, and changes come through IT.
+
+  > ***Implication:*** None. The current solution works.

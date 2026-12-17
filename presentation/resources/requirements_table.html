@@ -75,7 +75,7 @@ When interpreted by an LLM:
     </thead>
     <tbody>
       <tr>
-        <td><strong>Michael Carter – Director of Weather Risk Management</strong></td>
+        <td><strong>Michael Carter – Director of Weather Risk Management</strong></td> <!-- HINT: does not want to use the cloud because this is government data -->
         <td>
           <ul>
             <li><b>Understanding of weather-related risks for general public safety.</b></li>
@@ -97,7 +97,7 @@ When interpreted by an LLM:
           <ul>
             <li>Clarify required analytical depth, geographical granularity and historical data coverage.</li>
             <li>Establish how results should be presented for risk assessment.</li>
-            <li>Advanced analytics for the IT department.</li> <!-- HINT: Requires a star schema gold layer -->
+            <li>Advanced analytics for the IT department.</li> <!-- HINT: Requires a star schema gold layer for structured batch analytics as well as ad-hoc queries, while also requiring precomputed gold tables for stream-table joins; no need for self-service BI because the structured batch analysis will influence only technical people and self-service BI is generally for non-technical people -->
           </ul>
         </td>
       </tr>
@@ -107,17 +107,16 @@ When interpreted by an LLM:
           <ul>
             <li><b>The government weather institution efficiency.</b></li>
             <li>Obtain a clear overview of weather-related risks.</li>
-            <li>Support day-to-day decisions and resource prioritization in the weather government institution.</li>
+            <li>Support day-to-day decisions and resource prioritization in the weather government institution.</li> <!-- HINT: this part of the application will be used for non-technical people, as opposed to the technical people in the IT department -->
             <li>Understand changing conditions across geographical areas.</li>
           </ul>
         </td>
         <td>
           <ul>
-            <li>Concise dashboards and reports.</li>
+            <li>Concise map-like dashboards and reports.</li>
             <li>Key indicators for active alerts and historical impacts.</li>
             <li>Comparisons between states and counties.</li>
             <li>Identification of significant increases in weather activity.</li>
-            <li>Accessible and timely analytical results.</li>
           </ul>
         </td>
         <td>
