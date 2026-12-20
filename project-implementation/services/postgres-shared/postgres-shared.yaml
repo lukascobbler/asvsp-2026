@@ -1,0 +1,40 @@
+name: eventify
+
+x-profiles: &profiles [batch, streaming]
+
+services:
+  postgres:
+    image: postgres:17
+    profiles: *profiles
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      retries: 20
+
+  postgres-init:
+    image: postgres:17
+    profiles: *profiles
+    restart: "no"
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/init.sql"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    configs:
+      - { source: postgres-init, target: /init.sql }
+    depends_on:
+      postgres: 
+        condition: service_healthy
+
+configs:
+  postgres-init: 
+    file: ./config/init-roles-databases.sql
+
+volumes:
+  postgres:

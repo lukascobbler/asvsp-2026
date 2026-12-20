@@ -1,0 +1,29 @@
+services:
+  backend:
+    build: .
+    image: eventify/backend:0.1.0
+    profiles: [streaming, batch]
+    restart: unless-stopped
+    environment:
+      TRINO_HOST: trino
+      TRINO_PORT: 8080
+      TRINO_USER: eventify-backend # todo check this
+      TRINO_CATALOG: lakehouse # todo catalog vs namespace vs schema, trino will require all tables from the gold namespace?
+      TRINO_SCHEMA: gold
+      QUESTIONS_FILE: /app/questions.toml
+      CITUS_HOST: citus-coordinator
+      CITUS_PORT: 5432
+      CITUS_DB: eventify
+      CITUS_USER: eventify
+      CITUS_PASSWORD: eventify
+    volumes:
+      - ./source/predefined-questions.toml:/app/questions.toml:ro
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 10s
+      retries: 10
+    depends_on:
+      trino: { condition: service_healthy }
+      citus-init: { condition: service_completed_successfully }

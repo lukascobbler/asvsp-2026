@@ -1,0 +1,71 @@
+name: eventify
+include:
+  - ../ha-hdfs/ha-hdfs.yaml
+  - ../apache-spark/apache-spark.yaml
+  - ../postgres-shared/postgres-shared.yaml
+
+# Compose reusable services
+
+x-airflow: &airflow
+  build:
+    context: .
+  image: eventify/airflow:3.4.1-python3.14
+  profiles: [batch]
+  restart: unless-stopped
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: 4
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:airflow@postgres/airflow
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+    SPARK_REMOTE: sc://spark:15002
+    HADOOP_CONF_DIR: /opt/hadoop-conf
+    HADOOP_USER_NAME: hadoop
+    PYTHONPATH: /opt/airflow/jobs
+  configs:
+    - { source: core-site, target: /opt/hadoop-conf/core-site.xml }
+    - { source: hdfs-site, target: /opt/hadoop-conf/hdfs-site.xml }
+    - { source: spark-defaults, target: /opt/spark/conf/spark-defaults.conf }
+    - { source: spark-log4j, target: /opt/spark/conf/log4j.properties }
+  volumes:
+    - ./dags:/opt/airflow/dags:ro
+    - ./jobs:/opt/airflow/jobs:ro
+    - airflow-logs:/opt/airflow/logs
+  depends_on: &migrated
+    airflow-init: { condition: service_completed_successfully }
+
+services:
+  airflow-init:
+    <<: *airflow
+    command: ["db", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres-init: { condition: service_completed_successfully }
+      postgres: &healthy { condition: service_healthy }
+
+  airflow-apiserver:
+    <<: *airflow
+    command: ["api-server"]
+    ports: 
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 5s
+      retries: 20
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: ["dag-processor"]
+
+  airflow-scheduler:
+    <<: *airflow
+    command: ["scheduler"]
+    depends_on:
+      <<: *migrated
+      airflow-apiserver: *healthy
+      spark: *healthy
+
+volumes:
+  airflow-logs:

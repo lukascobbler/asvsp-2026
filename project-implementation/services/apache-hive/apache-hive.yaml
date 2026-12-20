@@ -1,0 +1,33 @@
+name: eventify
+include:
+  - ../ha-hdfs/ha-hdfs.yaml
+  - ../postgres-shared/postgres-shared.yaml
+
+services:
+  hive-metastore:
+    build: .
+    image: eventify/hive-metastore:4.0.0
+    profiles: [batch, streaming]
+    restart: unless-stopped
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      HIVE_VER: 4.0.0
+      HIVE_CUSTOM_CONF_DIR: /opt/hive-conf
+      HADOOP_USER_NAME: hadoop
+      SERVICE_OPTS: -Dhive.log.level=WARN -Dhive.root.logger=console
+    configs:
+      - { source: hive-site, target: /opt/hive-conf/hive-site.xml }
+      - { source: core-site, target: /opt/hive-conf/core-site.xml }
+      - { source: hdfs-site, target: /opt/hive-conf/hdfs-site.xml }
+    depends_on:
+      postgres-init: { condition: service_completed_successfully }
+      namenode1: &healthy { condition: service_healthy }
+      namenode2: *healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/9083"]
+      interval: 5s
+      retries: 60
+
+configs:
+  hive-site: { file: ./config/hive-site.xml }

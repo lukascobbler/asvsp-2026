@@ -1,0 +1,82 @@
+name: eventify
+include:
+  - ../apache-spark/apache-spark.yaml
+  - ../apache-kafka/apache-kafka.yaml
+  - ../lakehouse/lakehouse.yaml
+
+x-stream: &stream
+  build: .
+  image: eventify/stream-processors:0.1.0
+  restart: unless-stopped
+  profiles: [streaming]
+  stop_grace_period: 60s
+  environment: &stream-environment
+    SPARK_REMOTE: sc://spark:15002
+    KAFKA_BOOTSTRAP_SERVERS: kafka1:9092,kafka2:9092,kafka3:9092
+    RAW_TOPIC: "nws.raw"
+    EVENTS_TOPIC: "nws.events"
+    CHECKPOINT_ROOT: hdfs://eventify/eventify/checkpoints
+    PYTHONPATH: /jobs
+  volumes: 
+    - ./jobs:/jobs:ro
+  depends_on:
+    spark: &healthy { condition: service_healthy }
+    kafka-init: &completed { condition: service_completed_successfully }
+    lakehouse-init: *completed
+    citus-coordinator: *healthy
+    citus-worker1: *healthy
+    citus-worker2: *healthy
+
+x-analytics: &analytics
+  <<: *stream
+  environment: &analytics-environment
+      <<: *stream-environment
+      GOLD_RELOAD_HOUR_UTC: 2
+      CITUS_HOST: citus-coordinator
+      CITUS_PORT: 5432
+      CITUS_DB: eventify
+      CITUS_USER: eventify
+      CITUS_PASSWORD: eventify
+
+services:
+  nws-raw-to-events:
+    <<: *stream
+    command: ["python", "-u", "/jobs/nws-raw-to-events.py"]
+    environment:
+      <<: *stream-environment
+      STARTUP_DELAY_SECONDS: 0
+
+  nws-analytics-24h:
+    <<: *analytics
+    command: ["python", "-u", "/jobs/nws-events-more-events-24h.py"]
+    environment:
+      <<: *analytics-environment
+      STARTUP_DELAY_SECONDS: 20
+
+  nws-analytics-6h:
+    <<: *analytics
+    command: ["python", "-u", "/jobs/nws-events-most-harm-6h.py"]
+    environment:
+      <<: *analytics-environment
+      STARTUP_DELAY_SECONDS: 40
+
+  nws-analytics-hazard-length:
+    <<: *analytics
+    command: ["python", "-u", "/jobs/nws-events-hazard-length.py"]
+    environment:
+      <<: *analytics-environment
+      STARTUP_DELAY_SECONDS: 60
+
+  nws-analytics-duration:
+    <<: *analytics
+    command: ["python", "-u", "/jobs/nws-events-duration-new-alerts.py"]
+    environment:
+      <<: *analytics-environment
+      STARTUP_DELAY_SECONDS: 80
+
+  nws-analytics-fastest-spreading:
+    <<: *analytics
+    command: ["python", "-u", "/jobs/nws-events-fastest-spreading.py"]
+    environment:
+      <<: *analytics-environment
+      STARTUP_DELAY_SECONDS: 100

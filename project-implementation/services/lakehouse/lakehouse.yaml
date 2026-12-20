@@ -1,0 +1,25 @@
+name: eventify
+include:
+  - ../apache-spark/apache-spark.yaml
+
+services:
+  lakehouse-init:
+    build: .
+    image: eventify/lakehouse-init:4.1.4
+    restart: "no"
+    command: ["python", "-u", "/lakehouse_init.py"]
+    profiles: [batch, streaming]
+    environment:
+      SPARK_REMOTE: sc://spark:15002
+      HADOOP_CONF_DIR: /opt/hadoop-conf
+      HADOOP_USER_NAME: hadoop
+    configs:
+      - { source: lakehouse-init, target: /lakehouse_init.py }
+      - { source: core-site, target: /opt/hadoop-conf/core-site.xml }
+      - { source: hdfs-site, target: /opt/hadoop-conf/hdfs-site.xml }
+    depends_on:
+      spark: 
+        condition: service_healthy
+
+configs:
+  lakehouse-init: { file: ./config/lakehouse-init.py }

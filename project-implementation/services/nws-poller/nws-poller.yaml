@@ -1,0 +1,21 @@
+name: eventify
+include:
+  - ../apache-kafka/apache-kafka.yaml
+
+services:
+  nws-poller:
+    build: .
+    image: eventify/nws-poller:0.1.0
+    restart: unless-stopped
+    profiles: [streaming]
+    stop_grace_period: 30s
+    command: ["python", "-u", "/poller.py"]
+    volumes:
+      - ./source/poller.py:/poller.py:ro
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka1:9092,kafka2:9092,kafka3:9092
+      KAFKA_TOPIC: nws.raw
+      POLL_INTERVAL_SECONDS: 60
+      LOG_LEVEL: WARNING
+    depends_on:
+      kafka-init: { condition: service_completed_successfully }

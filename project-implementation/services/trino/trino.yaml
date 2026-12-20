@@ -1,0 +1,27 @@
+name: eventify
+include:
+  - ../apache-hive/apache-hive.yaml
+
+services:
+  trino:
+    image: trinodb/trino:484
+    restart: unless-stopped
+    profiles: [batch]
+    ports: 
+      - "8081:8080"
+    configs:
+      - { source: trino-lakehouse, target: /etc/trino/catalog/lakehouse.properties }
+      - { source: trino-log, target: /etc/trino/log.properties }
+      - { source: core-site, target: /etc/trino/hadoop/core-site.xml }
+      - { source: hdfs-site, target: /etc/trino/hadoop/hdfs-site.xml }
+    depends_on:
+      hive-metastore: { condition: service_healthy }
+    healthcheck:
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+configs:
+  trino-lakehouse: { file: ./config/lakehouse.properties }
+  trino-log: { file: ./config/log.properties }

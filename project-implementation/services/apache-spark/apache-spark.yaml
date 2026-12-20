@@ -1,0 +1,77 @@
+name: eventify
+include:
+  - ../ha-hdfs/ha-hdfs.yaml
+  - ../apache-hive/apache-hive.yaml
+
+# Compose reusable services
+
+x-spark: &spark
+  build: 
+    context: .
+  image: eventify/spark:4.1.4-iceberg1.12.0
+  profiles: [batch, streaming]
+  restart: unless-stopped
+  environment: &spark-environment
+    HADOOP_CONF_DIR: /opt/hadoop-conf
+    HADOOP_USER_NAME: hadoop
+  configs:
+    - { source: core-site, target: /opt/hadoop-conf/core-site.xml }
+    - { source: hdfs-site, target: /opt/hadoop-conf/hdfs-site.xml }
+    - { source: spark-defaults, target: /opt/spark/conf/spark-defaults.conf }
+    - { source: spark-log4j, target: /opt/spark/conf/log4j2.properties }
+  depends_on: &hdfs
+    datanode1: &healthy { condition: service_healthy }
+    datanode2: *healthy
+    datanode3: *healthy
+    datanode4: *healthy
+    
+x-spark-worker: &spark-worker
+  <<: *spark
+  command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
+  environment:
+    <<: *spark-environment
+    SPARK_WORKER_CORES: 3
+    SPARK_WORKER_MEMORY: 1g
+    SPARK_WORKER_DIR: /tmp/spark-work
+  depends_on:
+    spark-master: *healthy
+
+services:
+  spark:
+    <<: *spark
+    command: ["/opt/spark/sbin/start-connect-server.sh", "--wait"]
+    depends_on:
+      <<: *hdfs
+      spark-master: *healthy
+      hive-metastore: *healthy
+    ports:
+      - "15002:15002" # this port is exposed to the local machine only for testing purposes
+      - "4040:4040"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/$$HOSTNAME/15002"]
+      interval: 5s
+      retries: 30
+      
+  spark-master:
+    <<: *spark
+    hostname: spark-master
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master", "--host", "spark-master"]
+    ports: 
+      - "8090:8080"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/$$HOSTNAME/8080"]
+      interval: 5s
+      retries: 20
+
+  spark-worker1: 
+    <<: *spark-worker
+  spark-worker2:
+    <<: *spark-worker
+  spark-worker3: 
+    <<: *spark-worker
+
+configs:
+  spark-defaults: 
+    file: ./config/spark-defaults.conf
+  spark-log4j: 
+    file: ./config/log4j.properties

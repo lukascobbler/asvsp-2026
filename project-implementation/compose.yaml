@@ -1,0 +1,17 @@
+name: eventify
+include:
+  - services/ha-hdfs/ha-hdfs.yaml
+  - services/apache-spark/apache-spark.yaml
+  - services/apache-airflow/apache-airflow.yaml
+  - services/postgres-shared/postgres-shared.yaml
+  - services/lakehouse/lakehouse.yaml
+  - services/trino/trino.yaml
+  - services/apache-kafka/apache-kafka.yaml
+  - services/nws-poller/nws-poller.yaml
+  - services/streaming-jobs/streaming-jobs.yaml
+  - services/postgres-citus/postgres-citus.yaml
+  - services/fastapi-backend/backend.yaml
+  - services/react-nginx-frontend/frontend.yaml
+networks:
+  default:
+    name: eventify-network

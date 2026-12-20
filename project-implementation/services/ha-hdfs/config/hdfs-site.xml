@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <property><name>dfs.nameservices</name><value>eventify</value></property>
+  <property><name>dfs.ha.namenodes.eventify</name><value>nn1,nn2</value></property>
+  <property><name>dfs.namenode.rpc-address.eventify.nn1</name><value>namenode1:8020</value></property>
+  <property><name>dfs.namenode.rpc-address.eventify.nn2</name><value>namenode2:8020</value></property>
+  <property><name>dfs.namenode.http-address.eventify.nn1</name><value>namenode1:9870</value></property>
+  <property><name>dfs.namenode.http-address.eventify.nn2</name><value>namenode2:9870</value></property>
+  <property><name>dfs.namenode.shared.edits.dir</name><value>qjournal://journalnode1:8485;journalnode2:8485;journalnode3:8485/eventify</value></property>
+  <property><name>dfs.client.failover.proxy.provider.eventify</name><value>org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider</value></property>
+  <property><name>dfs.ha.automatic-failover.enabled</name><value>true</value></property>
+  <property><name>dfs.ha.fencing.methods</name><value>shell(/bin/true)</value></property>
+  <property><name>dfs.namenode.name.dir</name><value>file:///data/namenode</value></property>
+  <property><name>dfs.journalnode.edits.dir</name><value>/data/journalnode</value></property>
+  <property><name>dfs.datanode.data.dir</name><value>file:///data/datanode</value></property>
+  <property><name>dfs.replication</name><value>3</value></property>
+</configuration>

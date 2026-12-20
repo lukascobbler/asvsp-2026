@@ -1,0 +1,17 @@
+[question1]
+description = "Q1"
+sql = """
+SELECT 1
+"""
+
+[question2]
+description = "Q2"
+sql = """
+SELECT 2
+"""
+
+[question3]
+description = "Q3"
+sql = """
+SELECT 3
+"""

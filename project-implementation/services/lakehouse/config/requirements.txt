@@ -1,0 +1,2 @@
+pyspark-client==4.1.4
+hdfs-native==0.16.0

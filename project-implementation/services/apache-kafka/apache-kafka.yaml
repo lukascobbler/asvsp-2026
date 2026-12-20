@@ -1,0 +1,89 @@
+name: eventify
+
+x-kafka: &kafka
+  image: apache/kafka:4.4.0
+  restart: unless-stopped
+  profiles: [streaming]
+  environment: &kafka-environment
+    CLUSTER_ID: ${KAFKA_CLUSTER_ID:?set it in .env}
+    KAFKA_PROCESS_ROLES: broker,controller
+    KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka1:9093,2@kafka2:9093,3@kafka3:9093
+    KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+    KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+    KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+    KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+    KAFKA_LOG_DIRS: /var/lib/kafka/data
+    KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+    KAFKA_MIN_INSYNC_REPLICAS: 2
+    KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+    KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+    KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+    KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 3
+    KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 2
+    KAFKA_LOG4J_ROOT_LOGLEVEL: WARN
+  healthcheck:
+    test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+    interval: 5s
+    timeout: 20s
+    retries: 30
+
+services:
+  kafka1:
+    <<: *kafka
+    environment:
+      <<: *kafka-environment
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka1:9092
+    volumes: 
+      - kafka1:/var/lib/kafka/data
+
+  kafka2:
+    <<: *kafka
+    environment:
+      <<: *kafka-environment
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka2:9092
+    volumes: 
+      - kafka2:/var/lib/kafka/data
+
+  kafka3:
+    <<: *kafka
+    environment:
+      <<: *kafka-environment
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka3:9092
+    volumes: 
+      - kafka3:/var/lib/kafka/data
+
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1
+    depends_on:
+      kafka1: &healthy { condition: service_healthy }
+      kafka2: *healthy
+      kafka3: *healthy
+    ports:
+      - "8092:8080"
+    environment:
+      DYNAMIC_CONFIG_ENABLED: "true"
+      KAFKA_CLUSTERS_0_NAME: kafka-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka1:9092,kafka2:9092,kafka3:9092
+
+  kafka-init:
+    image: apache/kafka:4.4.0
+    restart: "no"
+    entrypoint: ["bash", "/create-topics.sh"]
+    configs:
+      - { source: kafka-topics, target: /create-topics.sh }
+    depends_on:
+      kafka1: *healthy
+      kafka2: *healthy
+      kafka3: *healthy 
+
+configs:
+  kafka-topics: { file: ./config/create-topics.sh }
+
+volumes:
+  kafka1:
+  kafka2:
+  kafka3:

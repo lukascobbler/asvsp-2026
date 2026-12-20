@@ -1,0 +1,6 @@
+apache-airflow-providers-apache-hdfs==4.15.0
+apache-airflow-providers-apache-hive==10.0.0
+apache-airflow-providers-apache-spark==6.4.0
+apache-airflow-providers-postgres==7.1.2
+pyspark-client==4.1.4
+hdfs-native==0.16.0

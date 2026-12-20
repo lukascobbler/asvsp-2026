@@ -1,0 +1,5 @@
+2. explain start.sh from hdfs
+3. airflow triggerer see if needed
+4. iceberg maintenance (cleanup) dag
+
+12. rewrite all readmes

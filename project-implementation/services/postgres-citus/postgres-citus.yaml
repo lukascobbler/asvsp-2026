@@ -1,0 +1,56 @@
+x-citus: &citus
+  image: citusdata/citus:15.0.0-pg18
+  restart: unless-stopped
+  command: ["postgres", "-c", "citus.node_conninfo=sslmode=prefer", "-c", "citus.shard_count=4"]
+  profiles: [streaming]
+  environment:
+    POSTGRES_DB: eventify
+    POSTGRES_USER: eventify
+    POSTGRES_PASSWORD: eventify
+    PGPASSWORD: eventify
+  healthcheck:
+    test: ["CMD", "pg_isready", "-U", "eventify", "-d", "eventify"]
+    interval: 5s
+    retries: 20
+
+services:
+  citus-coordinator:
+    <<: *citus
+    ports: 
+      - "5433:5432"
+    volumes: 
+      - citus-coordinator:/var/lib/postgresql
+
+  citus-worker1:
+    <<: *citus
+    volumes: 
+      - citus-worker1:/var/lib/postgresql
+
+  citus-worker2:
+    <<: *citus
+    volumes: 
+      - citus-worker2:/var/lib/postgresql
+
+  citus-init:
+    image: citusdata/citus:15.0.0-pg18
+    restart: "no"
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/init.sql"]
+    environment:
+      PGHOST: citus-coordinator
+      PGDATABASE: eventify
+      PGUSER: eventify
+      PGPASSWORD: eventify
+    configs:
+      - { source: citus-init, target: /init.sql }
+    depends_on:
+      citus-coordinator: { condition: service_healthy }
+      citus-worker1: { condition: service_healthy }
+      citus-worker2: { condition: service_healthy }
+
+configs:
+  citus-init: { file: ./config/init-citus.sql }
+
+volumes:
+  citus-coordinator:
+  citus-worker1:
+  citus-worker2:
